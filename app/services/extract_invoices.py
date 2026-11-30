@@ -1,12 +1,6 @@
 import time
 from playwright.async_api import Browser, async_playwright, Playwright
-from app.config import GMAIL, PASS_EVN
-from typing import Literal
-
-
-# making sure credentials are set for type checking purposes, they are 100% set because of check in config.py, otherwise an exception is raised
-assert PASS_EVN is not None
-assert GMAIL is not None
+from app.config import settings
 
 async def extract_from_evn(browser: Browser):
 
@@ -16,8 +10,8 @@ async def extract_from_evn(browser: Browser):
     await page.goto("http://efaktura.bg")
 
     # logging in efaktura with credentials
-    await page.locator("#login_username").fill(GMAIL)
-    await page.locator("#login_password").fill(PASS_EVN)
+    await page.locator("#login_username").fill(settings.gmail)
+    await page.locator("#login_password").fill(settings.pass_evn)
     await page.locator("#login_submit").click()
 
     # navigating to invoice table section

@@ -1,0 +1,23 @@
+name: Renew Gmail watch
+
+# Gmail push notifications (users.watch) expire after 7 days.
+# This calls the API once a day to renew them. It also wakes the server up if it is asleep (Render free).
+on:
+  schedule:
+    - cron: "17 5 * * *" # every day at 05:17 UTC
+  workflow_dispatch: {} # allows running it by hand from the Actions tab
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /api/v1/watch/renew
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          # a sleeping Render instance can take up to a minute to start, so retry a few times
+          curl --fail-with-body --silent --show-error \
+            --max-time 120 --retry 5 --retry-delay 30 --retry-all-errors \
+            -X POST "$APP_URL/api/v1/watch/renew" \
+            -H "X-Cron-Secret: $CRON_SECRET"

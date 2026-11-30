@@ -1,19 +1,8 @@
-# from app.models.invoice import InvoiceRecord
-
-
-db = {
-    "last_history_id": None,
-    "senders": {
-        "noreply@vivacom.bg": {
-            "keywords": ["е-Фактура", "файл", "налична"],
-            "sender_name": "vivacom"
-        }
-    }
-}
-
 from datetime import datetime
+from sqlalchemy.orm import selectinload
 from sqlmodel import Field, Relationship, SQLModel, create_engine, Session, select
-from sqlalchemy.engine import URL
+
+from app.config import settings
 
 
 class InvoiceRecord(SQLModel, table=True):
@@ -34,17 +23,17 @@ class EmailProgress(SQLModel, table=True):
 # class InvoiceRe TODO
 
 
-url_object = URL.create(
-    "postgresql+psycopg2",
-    username="postgres",
-    password="postgres",  # plain (unescaped) text
-    host="localhost",
-    database="invoices",
-    port=5432
-)
+def _normalize_db_url(url: str) -> str:
+    # Neon / Render give "postgres://" or "postgresql://" URLs; make SQLAlchemy use psycopg2 explicitly
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg2://" + url[len("postgresql://"):]
+    return url
 
 
-engine = create_engine(url_object, echo=True)
+# pool_pre_ping: Neon closes idle connections (and Render free sleeps), so check a connection before using it
+engine = create_engine(_normalize_db_url(settings.database_url), echo=settings.debug, pool_pre_ping=True)
 
 def create_invoice_record(
     id: str,
@@ -60,6 +49,12 @@ def create_invoice_record(
         session.add(r)
 
         session.commit()
+
+
+def invoice_exists_for_email(email_id: str) -> bool:
+    """True if this Gmail message was already processed (protects against Pub/Sub redelivery)."""
+    with Session(engine) as session:
+        return session.exec(select(InvoiceRecord).where(InvoiceRecord.email_id == email_id)).first() is not None
 
 
 class SenderKeyword(SQLModel, table=True):
@@ -87,10 +82,15 @@ class SenderManager():
 
     @staticmethod
     def determine_sender(
-        sender_email: str      
-    ) -> Sender:
+        sender_email: str
+    ) -> Sender | None:
+        """Returns the known sender (with keywords loaded) or None if this sender is new."""
         with Session(engine) as session:
-            sender = session.exec(select(Sender).where(Sender.email == sender_email)).one()
+            sender = session.exec(
+                select(Sender)
+                .where(Sender.email == sender_email)
+                .options(selectinload(Sender.keywords))  # type: ignore[arg-type]
+            ).first()
 
         return sender
 
@@ -110,9 +110,9 @@ class SenderManager():
         name: str,
         keywords: list[str]|None = None
     ) -> Sender:
-        with Session(engine) as session:
+        with Session(engine, expire_on_commit=False) as session:
 
-            if keywords is None:
+            if not keywords:
                 sender = Sender(email=email, name=name)
                 session.add(sender)
 
@@ -122,22 +122,25 @@ class SenderManager():
                 sender_keywords: list[SenderKeyword] = []
 
                 for w in keywords:
-                    results = session.exec(select(SenderKeyword).where(SenderKeyword.word == w))
-                    print(results.all())
-                    if len(results.all()) == 0:
+                    existing = session.exec(select(SenderKeyword).where(SenderKeyword.word == w)).first()
+
+                    if existing is None:
                         new_keyword = SenderKeyword(word=w)
 
                         session.add(new_keyword)
                         sender_keywords.append(new_keyword)
 
                     else:
-                        sender_keywords.append(results.one())
+                        sender_keywords.append(existing)
 
                 # map keywords to senders in the link table
                 sender = Sender(email=email, name=name, keywords=sender_keywords)
                 session.add(sender)
 
             session.commit()
+            session.refresh(sender)
+            # load keywords while the session is still open, so they can be read after it closes
+            _ = sender.keywords
 
             print(f"Sender after commit: {sender}")
             
@@ -163,7 +166,4 @@ def create_db_and_tables() -> None:
 if __name__ == "__main__":
     create_db_and_tables()
     SenderManager.create_sender("tonisimeonov33@gmail.com", "Antonio", ["Фактура"])
-    with Session(engine) as session:
-        session.add(EmailProgress(key="main_cursor", history_id="16554", updated_at=datetime.now()))
-
-    session.commit()
+    # the history cursor (EmailProgress) is created automatically on first start, see StateManager
