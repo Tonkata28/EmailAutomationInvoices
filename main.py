@@ -1,17 +1,34 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import emails, info
+from app.routers import emails, info, watch
 from app.middleware.logging import log_request
-from app.data.data import db
-from app.services.gmail import load_history_id
-from app.config import Settings
+from app.data.data import create_db_and_tables
+from app.services.watch import renew_watch
+from app.config import settings
 
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # creates missing tables (safe to run every time)
+    create_db_and_tables()
+
+    # every (re)start also renews the Gmail watch, so a wake-up on Render keeps it alive too
+    try:
+        renew_watch()
+    except Exception as e:
+        print(f"Could not renew Gmail watch on startup: {e}")
+
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 # API routers
-# app.include_router(emails.router)
+app.include_router(emails.router)
 app.include_router(info.router)
+app.include_router(watch.router)
 
 
 app.middleware("http")(log_request)
@@ -23,13 +40,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# db["last_history_id"] = load_history_id() # make this the last resort, always load just the latest edited history id and not just reset on restart
-
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=80, reload=True)
-
-    print(db["last_history_id"])
-
-
+    uvicorn.run("main:app", host="0.0.0.0", port=settings.port, reload=settings.debug)

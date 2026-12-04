@@ -8,23 +8,9 @@ from app.models.clients import ClientConfig
 from app.models.gmail_messages import Message, MessagePart
 from app.services.handle_invoice_data import bytes_to_text
 
-    
-def load_history_id():
 
-    data = gmail_service.users().getProfile(userId='me').execute()
-
-    # try:
-    #     # data.raise_for_status()
-
-    # except Exception as e:
-
-    #     # try authorizing gmail if the error is authorization error
-    #     # possibly could be no network connection, so the error might be not being able to connect to the API
-
-    return data.get("historyId")
-
-
-def send_email(message_body: str, invoice_pdf: bytes, client: ClientConfig) -> None:
+def send_email(message_body: str, invoice_pdf: bytes, client: ClientConfig) -> str | None:
+    """Sends the invoice to the accountant. Returns the sent Gmail message id, or None on failure."""
     try:
         message = EmailMessage()
 
@@ -47,13 +33,13 @@ def send_email(message_body: str, invoice_pdf: bytes, client: ClientConfig) -> N
             .execute()
         )
 
-        print(f'Email id: {send_message["id"]}\nEmail message: {send_message["message"]}')
+        print(f'Email id: {send_message["id"]}')
 
     except HttpError as error:
         print(f"An error occurred: {error}")
-        email = None
+        return None
 
-    return email
+    return send_message["id"]
 
 
 def get_email_text(message: Message) -> str | ErrorSpec:
@@ -79,9 +65,11 @@ def get_email_text(message: Message) -> str | ErrorSpec:
 
     except StopIteration as e:
         print(f"Exception raised : {e} (possibly no email body found)")
+        return ErrorSpec(code=200, message="No email body found!")
 
     except KeyError as e:
         print(f"Exception raised: {e} (possibly wrong format detected)")
+        return ErrorSpec(code=200, message="Invalid e-mail format detected!")
 
     except Exception:
         return ErrorSpec(
