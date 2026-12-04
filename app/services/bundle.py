@@ -18,8 +18,16 @@ from app.services.gmail import send_invoices_email
 # provider key -> (display name, words that identify the sender by email address or name)
 PROVIDERS: dict[str, tuple[str, list[str]]] = {
     "vivacom": ("Виваком", ["vivacom", "виваком"]),
-    "vik": ("ВиК", ["vik", "вик", "voda", "вода", "водоснаб", "water"]),
+    "vik": ("ВиК", ["vik", "вик"]),
     "evn": ("ЕВН", ["evn", "евн"]),
+}
+
+# exact sender addresses (checked first)
+PROVIDER_EMAILS: dict[str, str] = {
+    "noreply@vivacom.bg": "vivacom",
+    "fakturi@vik.bg": "vik",
+    "evn@efaktura.bg": "evn",     # pseudo sender used for invoices downloaded from efaktura.bg
+    "notify@efaktura.bg": "evn",
 }
 
 MONTHS_BG = {1: 'януари', 2: 'февруари', 3: 'март', 4: 'април', 5: 'май', 6: 'юни', 7: 'юли',
@@ -27,6 +35,10 @@ MONTHS_BG = {1: 'януари', 2: 'февруари', 3: 'март', 4: 'апр
 
 
 def provider_for(sender: Sender) -> str | None:
+    exact = PROVIDER_EMAILS.get(sender.email.lower())
+    if exact:
+        return exact
+
     haystack = f"{sender.email} {sender.name}".lower()
     for key, (_, words) in PROVIDERS.items():
         if any(w in haystack for w in words):

@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     gmail: EmailStr
     # efaktura.bg password for the EVN invoices (without it /api/v1/evn/scrape returns an error, the rest works)
     pass_evn: str | None = None
+    # efaktura.bg username, if it is not the same as GMAIL
+    evn_username: str | None = None
     gemini_api_key: str
     port: int = 80
     ngrok_authtoken: str | None = None

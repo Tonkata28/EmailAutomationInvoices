@@ -126,7 +126,7 @@ def fetch_new_evn_invoices(known_numbers: set[str], since: date) -> list[tuple[E
     if not settings.pass_evn:
         raise EfakturaError("PASS_EVN is not set")
 
-    client = EfakturaClient(settings.gmail, settings.pass_evn)
+    client = EfakturaClient(settings.evn_username or settings.gmail, settings.pass_evn)
     client.login()
 
     result: list[tuple[EfakturaInvoice, bytes]] = []
