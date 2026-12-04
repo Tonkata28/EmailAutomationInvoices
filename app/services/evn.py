@@ -1,0 +1,34 @@
+from app.config import settings
+from app.data.data import SenderManager, create_invoice_record, get_invoice_ids
+from app.services.extract_invoices import fetch_new_evn_invoices
+from app.services.bundle import try_send_bundle
+
+# EVN invoices don't come by email, so they get a fixed pseudo sender record
+EVN_SENDER_EMAIL = "evn@efaktura.bg"
+EVN_SENDER_NAME = "ЕВН"
+
+def process_evn_invoices() -> dict:
+    """
+    Downloads this month's new EVN invoices from efaktura.bg (delivered since EVN_START_DATE and
+    not processed yet) and stores them. Then tries the monthly bundle: if Виваком and ВиК are
+    already collected too, this creates the one draft for the accountant.
+    """
+    new_invoices = fetch_new_evn_invoices(known_numbers=get_invoice_ids(), since=settings.evn_start_date)
+
+    if new_invoices:
+        sender = SenderManager.determine_sender(EVN_SENDER_EMAIL) or SenderManager.create_sender(EVN_SENDER_EMAIL, EVN_SENDER_NAME)
+
+        for inv, pdf in new_invoices:
+            create_invoice_record(
+                id=inv.number,
+                sender_id=sender.id, # type: ignore -> always set for records loaded from the database
+                email_id=f"efaktura:{inv.doc_id}",
+                invoice_file=pdf,
+                timestamp=inv.doc_date,
+                price=inv.amount,
+            )
+
+    return {
+        "new_invoices": [inv.number for inv, _ in new_invoices],
+        "bundle": try_send_bundle(),
+    }

@@ -1,7 +1,8 @@
+from datetime import date
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import EmailStr
+from pydantic import EmailStr, ValidationError
 
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -15,13 +16,23 @@ class Settings(BaseSettings):
     )
 
     debug: bool = False
+    # your own Gmail address (the inbox the invoices arrive in); used as "From" and as the efaktura.bg login
     gmail: EmailStr
-    pass_evn: str
+    # efaktura.bg password for the EVN invoices (without it /api/v1/evn/scrape returns an error, the rest works)
+    pass_evn: str | None = None
+    # efaktura.bg username, if it is not the same as GMAIL
+    evn_username: str | None = None
     gemini_api_key: str
     port: int = 80
     ngrok_authtoken: str | None = None
     firm_name: str
     accountant_email: EmailStr
+
+    # EVN invoices delivered by efaktura.bg before this date count as already sent to the accountant
+    evn_start_date: date = date(2026, 12, 1)
+
+    # Safety switch: while false, invoice emails to the accountant are only saved as Gmail DRAFTS.
+    send_emails: bool = False
 
     # Postgres connection string, e.g. the one Neon gives you:
     # postgresql://user:password@host/dbname?sslmode=require
@@ -42,4 +53,22 @@ class Settings(BaseSettings):
     google_token_file: str = "token.json"
 
 
-settings = Settings() # pyright: ignore[reportCallIssue] -> since it warns about a wrong thing here
+def load_settings() -> Settings:
+    """
+    Loads the settings from environment variables (or app/.env).
+    On error prints only which variables are missing/invalid, never their values
+    (pydantic's default message would print all values, including secrets, into the logs).
+    """
+    try:
+        return Settings() # pyright: ignore[reportCallIssue] -> since it warns about a wrong thing here
+    except ValidationError as e:
+        problems = []
+        for err in e.errors():
+            name = "_".join(str(part) for part in err["loc"]).upper()
+            reason = "missing" if err["type"] == "missing" else f"invalid ({err['msg']})"
+            problems.append(f"  - {name}: {reason}")
+
+        raise SystemExit("Invalid environment variables:\n" + "\n".join(problems)) from None
+
+
+settings = load_settings()

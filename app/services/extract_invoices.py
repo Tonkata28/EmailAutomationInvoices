@@ -1,26 +1,142 @@
-import time
-from playwright.async_api import Browser, async_playwright, Playwright
+"""
+EVN invoices from efaktura.bg.
+
+efaktura.bg is a plain server-rendered PHP site, so no browser (Playwright) is needed:
+1. POST the login form to /index.php (session cookie)
+2. GET /main.php?page=invPrevRecipient - the "Получател -> Фактури" table, newest first, 20 per page
+3. every row has a checkbox  value="<doc id>§<invoice number>§<type>§<doc date>"
+4. the PDF of a row is at /invoice/<doc id>/<doc id>.pdf
+
+Only GET requests are made after the login, nothing is accepted, paid or changed in the account.
+"""
+from dataclasses import dataclass
+from datetime import date, datetime
+
+import requests
+from bs4 import BeautifulSoup
+
 from app.config import settings
 
-async def extract_from_evn(browser: Browser):
+BASE_URL = "https://efaktura.bg"
+ENCODING = "windows-1251"
+EVN_ISSUER = "ЕВН"
 
-    # loading the browser and opening the target site
-    
-    page = await browser.new_page()
-    await page.goto("http://efaktura.bg")
 
-    # logging in efaktura with credentials
-    await page.locator("#login_username").fill(settings.gmail)
-    await page.locator("#login_password").fill(settings.pass_evn)
-    await page.locator("#login_submit").click()
+class EfakturaError(Exception):
+    pass
 
-    # navigating to invoice table section
-    await page.goto("https://efaktura.bg/index.php")
-    await page.wait_for_load_state("networkidle")
 
-    frRight = page.frame(name="frRight")
-    assert frRight is not None
-    await frRight.goto("https://efaktura.bg/main.php?page=invPrevRecipient")
+@dataclass
+class EfakturaInvoice:
+    doc_id: str           # internal efaktura id, used for the PDF url
+    number: str           # invoice number, e.g. 1804983790
+    issuer: str
+    sent_date: datetime   # "Дата на изпр." - when efaktura.bg delivered it
+    doc_date: datetime    # "Дата док."
+    amount: float         # "Сума"
+    status: str           # "Състояние", e.g. "Получена"
 
-    # downloading uncollected invoices
-    # TODO
+    @property
+    def pdf_url(self) -> str:
+        return f"{BASE_URL}/invoice/{self.doc_id}/{self.doc_id}.pdf"
+
+
+def _parse_amount(text: str) -> float:
+    return float(text.replace("\xa0", "").replace(" ", "").replace(",", "."))
+
+
+def parse_invoice_list(html: str) -> list[EfakturaInvoice]:
+    """Parses the invoices table of main.php?page=invPrevRecipient."""
+    soup = BeautifulSoup(html, "html.parser")
+    invoices: list[EfakturaInvoice] = []
+
+    for chk in soup.select('input[name="chk"]'):
+        row = chk.find_parent("tr")
+        if row is None:
+            continue
+
+        doc_id, number, _type, doc_date = (str(chk.get("value", "")).split("§") + ["", "", "", ""])[:4]
+        cells = [td.get_text(" ", strip=True) for td in row.find_all("td", recursive=False)]
+
+        # columns: [chk, icons, flags, Дата на изпр., Издател, Получател, №, Дата док., Срок за пл., Вид, Сума, Състояние]
+        if len(cells) < 12 or not doc_id:
+            continue
+
+        invoices.append(EfakturaInvoice(
+            doc_id=doc_id,
+            number=number or cells[6],
+            issuer=cells[4],
+            sent_date=datetime.strptime(cells[3], "%d/%m/%Y"),
+            doc_date=datetime.strptime(doc_date or cells[7], "%d/%m/%Y"),
+            amount=_parse_amount(cells[10]),
+            status=cells[11],
+        ))
+
+    return invoices
+
+
+class EfakturaClient:
+
+    def __init__(self, username: str, password: str):
+        self.username = username
+        self.password = password
+        self.session = requests.Session()
+        self.session.headers["User-Agent"] = "Mozilla/5.0 (invoice-automation)"
+
+    def _get_html(self, path: str) -> str:
+        response = self.session.get(f"{BASE_URL}/{path}", timeout=30)
+        response.raise_for_status()
+        response.encoding = ENCODING
+        return response.text
+
+    def login(self) -> None:
+        self.session.get(f"{BASE_URL}/index.php", timeout=30)  # initial session cookie
+        response = self.session.post(
+            f"{BASE_URL}/index.php",
+            data={"login_username": self.username, "login_password": self.password},
+            timeout=30,
+        )
+        response.raise_for_status()
+
+    def list_invoices(self) -> list[EfakturaInvoice]:
+        """Newest 20 received documents (first page of the table)."""
+        html = self._get_html("main.php?page=invPrevRecipient")
+
+        if 'id="login_username"' in html:
+            raise EfakturaError("Login to efaktura.bg failed (check GMAIL / PASS_EVN)")
+
+        return parse_invoice_list(html)
+
+    def download_pdf(self, invoice: EfakturaInvoice) -> bytes:
+        response = self.session.get(invoice.pdf_url, timeout=60)
+        response.raise_for_status()
+
+        if not response.content.startswith(b"%PDF"):
+            raise EfakturaError(f"efaktura.bg did not return a PDF for invoice {invoice.number}")
+
+        return response.content
+
+
+def fetch_new_evn_invoices(known_numbers: set[str], since: date) -> list[tuple[EfakturaInvoice, bytes]]:
+    """
+    Logs in to efaktura.bg and downloads the EVN invoices delivered on or after `since`
+    that are not in known_numbers yet. Everything delivered before `since` counts as
+    already handled (sent to the accountant by hand).
+    """
+    if not settings.pass_evn:
+        raise EfakturaError("PASS_EVN is not set")
+
+    client = EfakturaClient(settings.evn_username or settings.gmail, settings.pass_evn)
+    client.login()
+
+    result: list[tuple[EfakturaInvoice, bytes]] = []
+
+    for invoice in client.list_invoices():
+        if EVN_ISSUER not in invoice.issuer:
+            continue
+        if invoice.number in known_numbers or invoice.sent_date.date() < since:
+            continue
+
+        result.append((invoice, client.download_pdf(invoice)))
+
+    return result

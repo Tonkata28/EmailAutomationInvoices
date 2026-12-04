@@ -1,0 +1,23 @@
+name: Scrape EVN invoices
+
+# Checks efaktura.bg for new EVN invoices (EVN sends them around the 6th) and stores them.
+# It does NOT make a draft by itself: the one monthly draft is made only when Виваком, ВиК
+# and ЕВН are all collected. Already stored invoices are skipped, so a daily run is cheap.
+on:
+  schedule:
+    - cron: "41 6 1-25 * *" # days 1-25 of every month, 06:41 UTC
+  workflow_dispatch: {}
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /api/v1/evn/scrape
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --max-time 180 --retry 5 --retry-delay 30 --retry-all-errors \
+            -X POST "$APP_URL/api/v1/evn/scrape" \
+            -H "X-Cron-Secret: $CRON_SECRET"

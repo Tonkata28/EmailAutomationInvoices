@@ -10,7 +10,15 @@ from app.services.handle_invoice_data import bytes_to_text
 
 
 def send_email(message_body: str, invoice_pdf: bytes, client: ClientConfig) -> str | None:
-    """Sends the invoice to the accountant. Returns the sent Gmail message id, or None on failure."""
+    """Single invoice from an email (kept for the email flow)."""
+    return send_invoices_email(message_body, [("alianto-invoice.pdf", invoice_pdf)], client)
+
+
+def send_invoices_email(message_body: str, attachments: list[tuple[str, bytes]], client: ClientConfig) -> str | None:
+    """
+    Prepares the invoice email to the accountant. By default (SEND_EMAILS=false) it only creates
+    a Gmail DRAFT and nothing is sent. Returns the draft/message id, or None on failure.
+    """
     try:
         message = EmailMessage()
 
@@ -19,27 +27,35 @@ def send_email(message_body: str, invoice_pdf: bytes, client: ClientConfig) -> s
         message["To"] = client.accountant_email
         message["From"] = client.gmail
         message["Subject"] = f"Фактури {client.firm_name}"
-        message.add_attachment(invoice_pdf, maintype="application", subtype="pdf", filename="alianto-invoice")
+        for filename, pdf in attachments:
+            message.add_attachment(pdf, maintype="application", subtype="pdf", filename=filename)
 
         # encoded message
         encoded_message = base64.urlsafe_b64encode(message.as_bytes()).decode() # POSSIBLE PROBLEM!
 
-        create_message = {"message": {"raw": encoded_message}}
         # pylint: disable=E1101
+        if not settings.send_emails:
+            draft = (
+                gmail_service.users()
+                .drafts()
+                .create(userId="me", body={"message": {"raw": encoded_message}})
+                .execute()
+            )
+            print(f'Draft created (not sent), id: {draft["id"]}')
+            return draft["id"]
+
         send_message = (
             gmail_service.users()
             .messages()
-            .send(userId="me", body=create_message)
+            .send(userId="me", body={"raw": encoded_message})
             .execute()
         )
-
-        print(f'Email id: {send_message["id"]}')
+        print(f'Email sent, id: {send_message["id"]}')
+        return send_message["id"]
 
     except HttpError as error:
         print(f"An error occurred: {error}")
         return None
-
-    return send_message["id"]
 
 
 def get_email_text(message: Message) -> str | ErrorSpec:

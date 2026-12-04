@@ -56,6 +56,26 @@ Topic-ът трябва да дава роля **Pub/Sub Publisher** на `gmail
 Google Cloud Console → APIs & Services → OAuth consent screen (Google Auth Platform → Audience) →
 **Publish app** → In production.
 
-След това генерирай `token.json` наново (старият refresh токен още е с 7-дневен срок)
+След това генерирай `token.json` наново с `python tools/generate_token.py` (старият refresh токен още е с 7-дневен срок)
 и сложи новото съдържание в `GOOGLE_TOKEN_JSON`. За личен акаунт не е нужна верификация от Google,
 само ще видиш предупреждение „Google hasn't verified this app“ при входа.
+
+## 6. Месечният пакет до счетоводството
+
+Фактурите само се **събират** в базата, когато пристигнат:
+- Виваком и ВиК – по имейл (Pub/Sub);
+- ЕВН – от efaktura.bg: `.github/workflows/scrape-evn.yml` проверява всеки ден от 1-во до 25-о
+  (потребител `GMAIL`, парола `PASS_EVN`). Фактури, доставени преди `EVN_START_DATE`
+  (по подразбиране 01.12.2026), се считат за вече пратени.
+
+Щом има поне една непратена фактура от **всеки** от трите доставчика, се прави **една чернова**
+в Gmail с всички тях (или имейл, ако `SEND_EMAILS=true`) и те се отбелязват като пратени.
+
+Ако някой доставчик закъснее, на 25-о `.github/workflows/bundle-deadline.yml` прави черновата
+с каквото е събрано, а в текста пише кой липсва. Закъснялата фактура влиза в следващия месец.
+
+Ръчно:
+- `GET /api/v1/bundle/status` (header `X-Cron-Secret`) – кои са събрани и кои липсват;
+- `POST /api/v1/bundle/send?force=true` – прави черновата веднага.
+
+Доставчикът се разпознава по адреса или името на подателя (`app/services/bundle.py`, `PROVIDERS`).

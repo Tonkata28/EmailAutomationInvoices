@@ -1,0 +1,23 @@
+name: Monthly invoices deadline
+
+# Normally the monthly draft is made automatically as soon as Виваком, ВиК and ЕВН are all collected.
+# If one provider is late, on the 25th this makes the draft with whatever was collected
+# (the email text lists the missing provider). Does nothing if the draft was already made.
+on:
+  schedule:
+    - cron: "15 7 25 * *" # on the 25th of every month, 07:15 UTC
+  workflow_dispatch: {}
+
+jobs:
+  deadline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /api/v1/bundle/send?force=true
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --max-time 120 --retry 5 --retry-delay 30 --retry-all-errors \
+            -X POST "$APP_URL/api/v1/bundle/send?force=true" \
+            -H "X-Cron-Secret: $CRON_SECRET"

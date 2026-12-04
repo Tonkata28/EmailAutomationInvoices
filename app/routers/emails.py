@@ -1,3 +1,4 @@
+from datetime import datetime
 from email.utils import parseaddr
 import json
 import base64
@@ -6,11 +7,12 @@ from fastapi import APIRouter, status
 from googleapiclient.errors import HttpError
 
 from app.errors.error_codes import ErrorSpec
-from app.models.clients import get_client
 from app.models.gmail_messages import Message
 from app.models.subscription import SubscriptionRequest
-from app.services.gmail import get_email_text, send_email
-from app.services.handle_invoice_data import convert_to_pdf, extract_invoice_data, format_email_body
+from app.services.gmail import get_email_text
+from app.services.handle_invoice_data import convert_to_pdf, extract_invoice_data
+from app.services.bundle import try_send_bundle
+from app.services.evn import process_evn_invoices
 from app.auth.gmail_service import gmail_service
 from app.data.data import SenderManager, create_invoice_record, invoice_exists_for_email
 from app.services.state import StateManager
@@ -103,6 +105,12 @@ def process_message(msg_id: str) -> str:
     if not sender_email:
         return "invalid sender"
 
+    if sender_email.lower().endswith("@efaktura.bg"):
+        # efaktura.bg only notifies that a new invoice is waiting (no PDF in the email):
+        # download it right away instead of waiting for the daily check
+        result = process_evn_invoices()
+        return f"efaktura notification, new EVN invoices: {result['new_invoices']}"
+
     email_text = get_email_text(message_added)
 
     if isinstance(email_text, ErrorSpec):
@@ -117,14 +125,16 @@ def process_message(msg_id: str) -> str:
     if not file_pdf: # make exception for scraping here or earlier
         return "no pdf attached" # although this shouldn't happen, since this is the type of filter we have, but it could be an attached image
 
-    invoice_id, timestamp, price = extract_invoice_data(file_pdf)
-    print("Information extracted succesfully")
+    try:
+        invoice_id, timestamp, price = extract_invoice_data(file_pdf)
+        print("Information extracted succesfully")
+    except Exception:
+        # the regexes know the Vivacom format; for other layouts (e.g. ВиК) keep the PDF anyway,
+        # it still goes to the accountant, just without number/amount in the email text
+        print(f"Could not read invoice data from the PDF of {msg_id}, storing it without them")
+        invoice_id, timestamp, price = f"email-{msg_id}", datetime.now(), None
 
-    email_body = format_email_body(timestamp, sender.name)
-    # fake client_id for now
-    if send_email(email_body, file_pdf, client=get_client(-1)) is None:
-        return "sending failed" # auth scopes or some method might have changed
-
+    # the invoice is only collected here; the one monthly draft is made in try_send_bundle()
     create_invoice_record(
         id=invoice_id,
         sender_id=sender.id, # type: ignore -> always set for records loaded from the database
@@ -180,7 +190,10 @@ def categorize_email(
     # move the cursor forward only after everything up to now has been looked at
     StateManager.set_history_id(latest_history_id or notification_history_id)
 
+    bundle = try_send_bundle() if "processed" in results.values() else None
+
     return {
         "message": "Succesfully received notification",
         "results": results,
+        "bundle": bundle,
     }
