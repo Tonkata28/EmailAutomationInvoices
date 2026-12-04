@@ -12,8 +12,9 @@ Pub/Sub push изпраща известието отново, ако не по�
 
 ## 1. Neon
 
-Създай база в Neon и вземи connection string-а (`postgresql://...?sslmode=require`).
-Сложи го в `DATABASE_URL`. Таблиците се създават автоматично при старт.
+Отвори проекта в Neon Console → бутон **Connect** → копирай connection string-а
+(`postgresql://...?sslmode=require`). Сложи го в Render като `DATABASE_URL`.
+Таблиците се създават автоматично при старт. Не слагай connection string-а в репото.
 
 ## 2. Render
 
