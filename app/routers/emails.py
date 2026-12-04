@@ -12,6 +12,7 @@ from app.models.subscription import SubscriptionRequest
 from app.services.gmail import get_email_text
 from app.services.handle_invoice_data import convert_to_pdf, extract_invoice_data
 from app.services.bundle import try_send_bundle
+from app.services.evn import process_evn_invoices
 from app.auth.gmail_service import gmail_service
 from app.data.data import SenderManager, create_invoice_record, invoice_exists_for_email
 from app.services.state import StateManager
@@ -103,6 +104,12 @@ def process_message(msg_id: str) -> str:
 
     if not sender_email:
         return "invalid sender"
+
+    if sender_email.lower().endswith("@efaktura.bg"):
+        # efaktura.bg only notifies that a new invoice is waiting (no PDF in the email):
+        # download it right away instead of waiting for the daily check
+        result = process_evn_invoices()
+        return f"efaktura notification, new EVN invoices: {result['new_invoices']}"
 
     email_text = get_email_text(message_added)
 
