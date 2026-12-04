@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import EmailStr
+from pydantic import EmailStr, ValidationError
 
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -42,4 +42,22 @@ class Settings(BaseSettings):
     google_token_file: str = "token.json"
 
 
-settings = Settings() # pyright: ignore[reportCallIssue] -> since it warns about a wrong thing here
+def load_settings() -> Settings:
+    """
+    Loads the settings from environment variables (or app/.env).
+    On error prints only which variables are missing/invalid, never their values
+    (pydantic's default message would print all values, including secrets, into the logs).
+    """
+    try:
+        return Settings() # pyright: ignore[reportCallIssue] -> since it warns about a wrong thing here
+    except ValidationError as e:
+        problems = []
+        for err in e.errors():
+            name = "_".join(str(part) for part in err["loc"]).upper()
+            reason = "missing" if err["type"] == "missing" else f"invalid ({err['msg']})"
+            problems.append(f"  - {name}: {reason}")
+
+        raise SystemExit("Invalid environment variables:\n" + "\n".join(problems)) from None
+
+
+settings = load_settings()
