@@ -56,6 +56,6 @@ Topic-ът трябва да дава роля **Pub/Sub Publisher** на `gmail
 Google Cloud Console → APIs & Services → OAuth consent screen (Google Auth Platform → Audience) →
 **Publish app** → In production.
 
-След това генерирай `token.json` наново (старият refresh токен още е с 7-дневен срок)
+След това генерирай `token.json` наново с `python tools/generate_token.py` (старият refresh токен още е с 7-дневен срок)
 и сложи новото съдържание в `GOOGLE_TOKEN_JSON`. За личен акаунт не е нужна верификация от Google,
 само ще видиш предупреждение „Google hasn't verified this app“ при входа.
