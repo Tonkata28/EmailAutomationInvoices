@@ -3,7 +3,7 @@ from app.config import settings
 
 class ClientConfig(BaseModel):
     gmail: EmailStr
-    pass_evn: str
+    pass_evn: str | None
     firm_name: str
     accountant_email: EmailStr
 

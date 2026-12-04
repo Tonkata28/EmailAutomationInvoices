@@ -6,6 +6,9 @@ async def extract_from_evn(browser: Browser):
 
     # loading the browser and opening the target site
     
+    if not settings.pass_evn:
+        raise RuntimeError("PASS_EVN is not set")
+
     page = await browser.new_page()
     await page.goto("http://efaktura.bg")
 

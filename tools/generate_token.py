@@ -18,7 +18,7 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",  # read invoices + users.watch / history.list
-    "https://www.googleapis.com/auth/gmail.send",      # send invoices to the accountant
+    "https://www.googleapis.com/auth/gmail.compose",   # create drafts (and send, once SEND_EMAILS=true)
 ]
 
 ROOT = Path(__file__).resolve().parent.parent

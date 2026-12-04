@@ -15,13 +15,18 @@ class Settings(BaseSettings):
     )
 
     debug: bool = False
+    # your own Gmail address (the inbox the invoices arrive in); used as "From" and as the efaktura.bg login
     gmail: EmailStr
-    pass_evn: str
+    # efaktura.bg password for the EVN scraper (the scraper is not finished yet, so this is optional for now)
+    pass_evn: str | None = None
     gemini_api_key: str
     port: int = 80
     ngrok_authtoken: str | None = None
     firm_name: str
     accountant_email: EmailStr
+
+    # Safety switch: while false, invoice emails to the accountant are only saved as Gmail DRAFTS.
+    send_emails: bool = False
 
     # Postgres connection string, e.g. the one Neon gives you:
     # postgresql://user:password@host/dbname?sslmode=require
