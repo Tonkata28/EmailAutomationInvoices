@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     debug: bool = False
     # your own Gmail address (the inbox the invoices arrive in); used as "From" and as the efaktura.bg login
     gmail: EmailStr
-    # efaktura.bg password for the EVN scraper (the scraper is not finished yet, so this is optional for now)
+    # efaktura.bg password for the EVN invoices (without it /api/v1/evn/scrape returns an error, the rest works)
     pass_evn: str | None = None
     gemini_api_key: str
     port: int = 80

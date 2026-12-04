@@ -51,6 +51,12 @@ def create_invoice_record(
         session.commit()
 
 
+def get_invoice_ids() -> set[str]:
+    """All invoice numbers already stored (used to skip invoices that were already processed)."""
+    with Session(engine) as session:
+        return set(session.exec(select(InvoiceRecord.invoice_id)).all())
+
+
 def invoice_exists_for_email(email_id: str) -> bool:
     """True if this Gmail message was already processed (protects against Pub/Sub redelivery)."""
     with Session(engine) as session:

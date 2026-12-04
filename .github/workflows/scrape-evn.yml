@@ -1,0 +1,22 @@
+name: Scrape EVN invoices
+
+# Downloads new EVN invoices from efaktura.bg and puts them into one Gmail draft.
+# Already processed invoices are skipped, so running it every day is safe.
+on:
+  schedule:
+    - cron: "41 6 * * *" # every day at 06:41 UTC
+  workflow_dispatch: {}
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /api/v1/evn/scrape
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --max-time 180 --retry 5 --retry-delay 30 --retry-all-errors \
+            -X POST "$APP_URL/api/v1/evn/scrape" \
+            -H "X-Cron-Secret: $CRON_SECRET"

@@ -59,3 +59,13 @@ Google Cloud Console → APIs & Services → OAuth consent screen (Google Auth P
 След това генерирай `token.json` наново с `python tools/generate_token.py` (старият refresh токен още е с 7-дневен срок)
 и сложи новото съдържание в `GOOGLE_TOKEN_JSON`. За личен акаунт не е нужна верификация от Google,
 само ще видиш предупреждение „Google hasn't verified this app“ при входа.
+
+## 6. ЕВН фактури (efaktura.bg)
+
+ЕВН не праща фактурите по имейл, затова `POST /api/v1/evn/scrape` влиза в efaktura.bg
+(потребител `GMAIL`, парола `PASS_EVN`), взима новите фактури от ЕВН от последните 45 дни,
+сваля PDF-ите и прави **една чернова** в Gmail с всички тях. Записва ги в базата,
+така че следващото пускане не ги взима отново.
+
+`.github/workflows/scrape-evn.yml` го вика всеки ден (използва същите `APP_URL` и `CRON_SECRET`).
+Можеш да го пуснеш и ръчно от Actions → „Scrape EVN invoices“ → Run workflow.
