@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import emails, evn, info, watch
+from app.routers import bundle, emails, evn, info, watch
 from app.middleware.logging import log_request
 from app.data.data import create_db_and_tables
 from app.services.watch import renew_watch
@@ -30,6 +30,7 @@ app.include_router(emails.router)
 app.include_router(info.router)
 app.include_router(watch.router)
 app.include_router(evn.router)
+app.include_router(bundle.router)
 
 
 app.middleware("http")(log_request)

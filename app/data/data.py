@@ -1,4 +1,5 @@
 from datetime import datetime
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import selectinload
 from sqlmodel import Field, Relationship, SQLModel, create_engine, Session, select
 
@@ -6,12 +7,14 @@ from app.config import settings
 
 
 class InvoiceRecord(SQLModel, table=True):
-    invoice_id: str = Field(primary_key=True) 
+    invoice_id: str = Field(primary_key=True)
     invoice_file: bytes
     timestamp: datetime
-    price: float
+    price: float | None = None  # None when the amount could not be read from the PDF
     sender_id: int
     email_id: str
+    # set when the invoice was put into the monthly email/draft to the accountant
+    bundled_at: datetime | None = None
 
 
 class EmailProgress(SQLModel, table=True):
@@ -20,7 +23,6 @@ class EmailProgress(SQLModel, table=True):
     updated_at: datetime
 
 
-# class InvoiceRe TODO
 
 
 def _normalize_db_url(url: str) -> str:
@@ -41,13 +43,35 @@ def create_invoice_record(
     email_id: str,
     invoice_file: bytes,
     timestamp: datetime,
-    price: float
+    price: float | None
 ) -> None:
     r = InvoiceRecord(invoice_id=id, sender_id=sender_id, email_id=email_id, invoice_file=invoice_file, timestamp=timestamp, price=price)
 
     with Session(engine) as session:
         session.add(r)
 
+        session.commit()
+
+
+def get_unbundled_invoices() -> list[tuple[InvoiceRecord, "Sender"]]:
+    """Invoices that were collected but not yet put into a monthly email/draft, with their sender."""
+    with Session(engine) as session:
+        rows = session.exec(
+            select(InvoiceRecord, Sender)
+            .where(InvoiceRecord.sender_id == Sender.id)
+            .where(InvoiceRecord.bundled_at == None)  # noqa: E711
+            .order_by(InvoiceRecord.timestamp)  # type: ignore[arg-type]
+        ).all()
+
+        return [(invoice, sender) for invoice, sender in rows]
+
+
+def mark_bundled(invoice_ids: list[str]) -> None:
+    now = datetime.now()
+    with Session(engine) as session:
+        for invoice in session.exec(select(InvoiceRecord).where(InvoiceRecord.invoice_id.in_(invoice_ids))).all():  # type: ignore[attr-defined]
+            invoice.bundled_at = now
+            session.add(invoice)
         session.commit()
 
 
@@ -166,8 +190,25 @@ class SenderManager():
         return keywords
 
 
+def _migrate() -> None:
+    """
+    Small in-place migration for databases created before the monthly bundle existed.
+    Invoices that were already stored then count as already sent to the accountant.
+    """
+    columns = {c["name"] for c in inspect(engine).get_columns("invoicerecord")}
+
+    with engine.begin() as conn:
+        if "bundled_at" not in columns:
+            conn.execute(text("ALTER TABLE invoicerecord ADD COLUMN bundled_at TIMESTAMP"))
+            conn.execute(text("UPDATE invoicerecord SET bundled_at = CURRENT_TIMESTAMP"))
+
+        if engine.dialect.name == "postgresql":
+            conn.execute(text("ALTER TABLE invoicerecord ALTER COLUMN price DROP NOT NULL"))
+
+
 def create_db_and_tables() -> None:
     SQLModel.metadata.create_all(engine)
+    _migrate()
 
 if __name__ == "__main__":
     create_db_and_tables()
