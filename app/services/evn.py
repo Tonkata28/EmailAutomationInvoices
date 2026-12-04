@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from app.config import settings
 from app.data.data import SenderManager, create_invoice_record, get_invoice_ids
 from app.models.clients import get_client
 from app.services.extract_invoices import fetch_new_evn_invoices
@@ -22,11 +23,12 @@ def format_evn_email_body(invoices) -> str:
 
 def process_evn_invoices() -> dict:
     """
-    Downloads the new EVN invoices from efaktura.bg, creates ONE Gmail draft (or email, if
+    Downloads this month's new EVN invoices from efaktura.bg (delivered since EVN_START_DATE and
+    not processed yet), creates ONE Gmail draft (or email, if
     SEND_EMAILS=true) with all of them attached, then stores them in the database so they
     are never picked up twice.
     """
-    new_invoices = fetch_new_evn_invoices(known_numbers=get_invoice_ids())
+    new_invoices = fetch_new_evn_invoices(known_numbers=get_invoice_ids(), since=settings.evn_start_date)
 
     if not new_invoices:
         return {"new_invoices": 0}

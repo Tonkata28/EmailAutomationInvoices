@@ -1,10 +1,11 @@
 name: Scrape EVN invoices
 
-# Downloads new EVN invoices from efaktura.bg and puts them into one Gmail draft.
-# Already processed invoices are skipped, so running it every day is safe.
+# Once a month: downloads the EVN invoices that arrived this month on efaktura.bg
+# (EVN sends them around the 6th) and puts them into one Gmail draft for the accountant.
+# Already processed invoices are skipped, so running it again by hand is safe.
 on:
   schedule:
-    - cron: "41 6 * * *" # every day at 06:41 UTC
+    - cron: "41 6 20 * *" # on the 20th of every month, 06:41 UTC
   workflow_dispatch: {}
 
 jobs:

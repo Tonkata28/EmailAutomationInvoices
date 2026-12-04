@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,6 +25,9 @@ class Settings(BaseSettings):
     ngrok_authtoken: str | None = None
     firm_name: str
     accountant_email: EmailStr
+
+    # EVN invoices delivered by efaktura.bg before this date count as already sent to the accountant
+    evn_start_date: date = date(2026, 12, 1)
 
     # Safety switch: while false, invoice emails to the accountant are only saved as Gmail DRAFTS.
     send_emails: bool = False

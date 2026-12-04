@@ -10,7 +10,7 @@ efaktura.bg is a plain server-rendered PHP site, so no browser (Playwright) is n
 Only GET requests are made after the login, nothing is accepted, paid or changed in the account.
 """
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime
 
 import requests
 from bs4 import BeautifulSoup
@@ -31,6 +31,7 @@ class EfakturaInvoice:
     doc_id: str           # internal efaktura id, used for the PDF url
     number: str           # invoice number, e.g. 1804983790
     issuer: str
+    sent_date: datetime   # "Дата на изпр." - when efaktura.bg delivered it
     doc_date: datetime    # "Дата док."
     amount: float         # "Сума"
     status: str           # "Състояние", e.g. "Получена"
@@ -65,6 +66,7 @@ def parse_invoice_list(html: str) -> list[EfakturaInvoice]:
             doc_id=doc_id,
             number=number or cells[6],
             issuer=cells[4],
+            sent_date=datetime.strptime(cells[3], "%d/%m/%Y"),
             doc_date=datetime.strptime(doc_date or cells[7], "%d/%m/%Y"),
             amount=_parse_amount(cells[10]),
             status=cells[11],
@@ -115,10 +117,11 @@ class EfakturaClient:
         return response.content
 
 
-def fetch_new_evn_invoices(known_numbers: set[str], days_back: int = 45) -> list[tuple[EfakturaInvoice, bytes]]:
+def fetch_new_evn_invoices(known_numbers: set[str], since: date) -> list[tuple[EfakturaInvoice, bytes]]:
     """
-    Logs in to efaktura.bg and downloads the EVN invoices that are not in known_numbers yet
-    and are not older than days_back (so the first run doesn't pull years of history).
+    Logs in to efaktura.bg and downloads the EVN invoices delivered on or after `since`
+    that are not in known_numbers yet. Everything delivered before `since` counts as
+    already handled (sent to the accountant by hand).
     """
     if not settings.pass_evn:
         raise EfakturaError("PASS_EVN is not set")
@@ -126,13 +129,12 @@ def fetch_new_evn_invoices(known_numbers: set[str], days_back: int = 45) -> list
     client = EfakturaClient(settings.gmail, settings.pass_evn)
     client.login()
 
-    since = datetime.now() - timedelta(days=days_back)
     result: list[tuple[EfakturaInvoice, bytes]] = []
 
     for invoice in client.list_invoices():
         if EVN_ISSUER not in invoice.issuer:
             continue
-        if invoice.number in known_numbers or invoice.doc_date < since:
+        if invoice.number in known_numbers or invoice.sent_date.date() < since:
             continue
 
         result.append((invoice, client.download_pdf(invoice)))

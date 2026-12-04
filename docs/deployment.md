@@ -63,9 +63,10 @@ Google Cloud Console → APIs & Services → OAuth consent screen (Google Auth P
 ## 6. ЕВН фактури (efaktura.bg)
 
 ЕВН не праща фактурите по имейл, затова `POST /api/v1/evn/scrape` влиза в efaktura.bg
-(потребител `GMAIL`, парола `PASS_EVN`), взима новите фактури от ЕВН от последните 45 дни,
+(потребител `GMAIL`, парола `PASS_EVN`), взима новите фактури от ЕВН, пристигнали от `EVN_START_DATE` насам (по подразбиране 01.12.2026,
+всичко преди това се счита за вече пратено),
 сваля PDF-ите и прави **една чернова** в Gmail с всички тях. Записва ги в базата,
 така че следващото пускане не ги взима отново.
 
-`.github/workflows/scrape-evn.yml` го вика всеки ден (използва същите `APP_URL` и `CRON_SECRET`).
+`.github/workflows/scrape-evn.yml` го вика веднъж месечно, на 20-о число (използва същите `APP_URL` и `CRON_SECRET`).
 Можеш да го пуснеш и ръчно от Actions → „Scrape EVN invoices“ → Run workflow.

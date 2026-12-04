@@ -38,6 +38,7 @@ def test_parses_rows():
     assert first.number == "1800000001"
     assert first.issuer == "ЕВН България Електроснабдяване ЕАД"
     assert first.doc_date == datetime(2026, 10, 31)
+    assert first.sent_date == datetime(2026, 11, 6)
     assert first.amount == 8.16
     assert first.status == "Получена"
     assert first.pdf_url == "https://efaktura.bg/invoice/111/111.pdf"
