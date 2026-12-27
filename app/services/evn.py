@@ -1,6 +1,6 @@
 from app.config import settings
 from app.data.data import SenderManager, create_invoice_record, get_invoice_ids
-from app.services.extract_invoices import fetch_new_evn_invoices
+from app.services.extract_invoices import EVN_ISSUER, EfakturaClient, fetch_new_evn_invoices
 from app.services.bundle import try_send_bundle
 
 # EVN invoices don't come by email, so they get a fixed pseudo sender record
@@ -32,3 +32,21 @@ def process_evn_invoices(bundle: bool = True) -> dict:
         "new_invoices": [inv.number for inv, _ in new_invoices],
         "bundle": try_send_bundle() if bundle else None,
     }
+
+
+def evn_overview(limit: int = 6) -> list[dict]:
+    """Latest EVN invoices on efaktura.bg and whether the app already has them (for diagnostics)."""
+    client = EfakturaClient(settings.evn_username or settings.gmail, settings.pass_evn or "")
+    client.login()
+    known = get_invoice_ids()
+    rows = [inv for inv in client.list_invoices() if EVN_ISSUER in inv.issuer]
+    rows.sort(key=lambda inv: inv.sent_date, reverse=True)
+    return [
+        {
+            "number": inv.number,
+            "delivered": f"{inv.sent_date:%d.%m.%Y}",
+            "stored_in_app": inv.number in known,
+            "before_EVN_START_DATE": inv.sent_date.date() < settings.evn_start_date,
+        }
+        for inv in rows[:limit]
+    ]

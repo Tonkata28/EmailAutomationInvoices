@@ -28,3 +28,5 @@ jobs:
             -H "X-Cron-Secret: $CRON_SECRET" -o result.json
           echo "Result:"
           python3 -m json.tool --no-ensure-ascii result.json
+          # fail the run (red) when no draft was made
+          python3 -c "import json,sys; r=json.load(open('result.json')); sys.exit(0 if r.get('bundled') else 'NO DRAFT: ' + r.get('reason', '?'))"

@@ -13,8 +13,8 @@ from app.models.gmail_messages import Message
 from app.models.subscription import SubscriptionRequest
 from app.services.gmail import get_email_text
 from app.services.handle_invoice_data import convert_to_pdf, extract_invoice_data
-from app.services.bundle import bundle_status, try_send_bundle
-from app.services.evn import process_evn_invoices
+from app.services.bundle import PROVIDER_EMAILS, bundle_status, try_send_bundle
+from app.services.evn import evn_overview, process_evn_invoices
 from app.auth.gmail_service import gmail_service
 from app.data.data import SenderManager, create_invoice_record, invoice_exists_for_email
 from app.services.state import StateManager
@@ -64,6 +64,10 @@ def is_invoice_email(email_text: str, sender_email: str, sender_name: str):
     and saved together with the keywords it suggests.
     """
     sender = SenderManager.determine_sender(sender_email)
+
+    if sender_email.lower() in PROVIDER_EMAILS:
+        # Виваком / ВиК: the Gmail filter and the exact address are enough, no LLM needed
+        return sender or SenderManager.create_sender(sender_email, sender_name)
 
     if sender is None:
         model_response = model.extract_keywords(email_text)
@@ -258,5 +262,10 @@ def recover_recent_emails(count: int = 10, x_cron_secret: str | None = Header(de
         print(f"EVN check failed: {e}")
         evn = f"error: {e}"
 
+    try:
+        evn_seen = evn_overview()
+    except Exception as e:
+        evn_seen = f"error: {e}"
+
     print(results)
-    return {"emails": results, "evn_new_invoices": evn, "status": bundle_status()}
+    return {"emails": results, "evn_new_invoices": evn, "evn_on_efaktura": evn_seen, "status": bundle_status()}
