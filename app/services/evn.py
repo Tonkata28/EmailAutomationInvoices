@@ -7,11 +7,11 @@ from app.services.bundle import try_send_bundle
 EVN_SENDER_EMAIL = "evn@efaktura.bg"
 EVN_SENDER_NAME = "ЕВН"
 
-def process_evn_invoices() -> dict:
+def process_evn_invoices(bundle: bool = True) -> dict:
     """
     Downloads this month's new EVN invoices from efaktura.bg (delivered since EVN_START_DATE and
-    not processed yet) and stores them. Then tries the monthly bundle: if Виваком and ВиК are
-    already collected too, this creates the one draft for the accountant.
+    not processed yet) and stores them. Then (unless bundle=False) tries the monthly bundle: if
+    Виваком and ВиК are already collected too, this creates the one draft for the accountant.
     """
     new_invoices = fetch_new_evn_invoices(known_numbers=get_invoice_ids(), since=settings.evn_start_date)
 
@@ -30,5 +30,5 @@ def process_evn_invoices() -> dict:
 
     return {
         "new_invoices": [inv.number for inv, _ in new_invoices],
-        "bundle": try_send_bundle(),
+        "bundle": try_send_bundle() if bundle else None,
     }

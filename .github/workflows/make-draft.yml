@@ -1,0 +1,30 @@
+name: Make invoices draft now
+
+# Press "Run workflow" to make the Gmail draft for the accountant right away from every invoice
+# collected and not sent yet (even if a provider is missing; the email text names it).
+# Only a draft is made unless SEND_EMAILS=true on Render. The invoices are then marked as sent.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make the draft
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          # Render's free instance sleeps; while it wakes up it can answer 502 for a few minutes.
+          for i in $(seq 1 16); do
+            if curl --fail --silent --max-time 60 -o /dev/null "$APP_URL/api/info"; then echo "app is up"; break; fi
+            echo "app not up yet (try $i), waiting 30s"; sleep 30
+          done
+          echo "Collected before the draft:"
+          curl --fail-with-body --silent --show-error --max-time 120 \
+            "$APP_URL/api/v1/bundle/status" -H "X-Cron-Secret: $CRON_SECRET" | python3 -m json.tool --no-ensure-ascii
+          curl --fail-with-body --silent --show-error --max-time 300 \
+            -X POST "$APP_URL/api/v1/bundle/send?force=true" \
+            -H "X-Cron-Secret: $CRON_SECRET" -o result.json
+          echo "Result:"
+          python3 -m json.tool --no-ensure-ascii result.json
