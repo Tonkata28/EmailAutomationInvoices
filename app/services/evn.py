@@ -1,17 +1,17 @@
 from app.config import settings
 from app.data.data import SenderManager, create_invoice_record, get_invoice_ids
-from app.services.extract_invoices import fetch_new_evn_invoices
+from app.services.extract_invoices import EVN_ISSUER, EfakturaClient, fetch_new_evn_invoices
 from app.services.bundle import try_send_bundle
 
 # EVN invoices don't come by email, so they get a fixed pseudo sender record
 EVN_SENDER_EMAIL = "evn@efaktura.bg"
 EVN_SENDER_NAME = "ЕВН"
 
-def process_evn_invoices() -> dict:
+def process_evn_invoices(bundle: bool = True) -> dict:
     """
     Downloads this month's new EVN invoices from efaktura.bg (delivered since EVN_START_DATE and
-    not processed yet) and stores them. Then tries the monthly bundle: if Виваком and ВиК are
-    already collected too, this creates the one draft for the accountant.
+    not processed yet) and stores them. Then (unless bundle=False) tries the monthly bundle: if
+    Виваком and ВиК are already collected too, this creates the one draft for the accountant.
     """
     new_invoices = fetch_new_evn_invoices(known_numbers=get_invoice_ids(), since=settings.evn_start_date)
 
@@ -30,5 +30,23 @@ def process_evn_invoices() -> dict:
 
     return {
         "new_invoices": [inv.number for inv, _ in new_invoices],
-        "bundle": try_send_bundle(),
+        "bundle": try_send_bundle() if bundle else None,
     }
+
+
+def evn_overview(limit: int = 6) -> list[dict]:
+    """Latest EVN invoices on efaktura.bg and whether the app already has them (for diagnostics)."""
+    client = EfakturaClient(settings.evn_username or settings.gmail, settings.pass_evn or "")
+    client.login()
+    known = get_invoice_ids()
+    rows = [inv for inv in client.list_invoices() if EVN_ISSUER in inv.issuer]
+    rows.sort(key=lambda inv: inv.sent_date, reverse=True)
+    return [
+        {
+            "number": inv.number,
+            "delivered": f"{inv.sent_date:%d.%m.%Y}",
+            "stored_in_app": inv.number in known,
+            "before_EVN_START_DATE": inv.sent_date.date() < settings.evn_start_date,
+        }
+        for inv in rows[:limit]
+    ]

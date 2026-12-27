@@ -46,7 +46,7 @@ class GeminiGenerativeModel(BaseGenerativeModel):
 
         # uploaded_file = self.client.files.upload(file=file_path)
         response = self.client.models.generate_content(
-            model="gemini-2.5-flash",
+            model=settings.gemini_model,
             contents=[
                 "Your task for now is to determine if this email body text regards an invoice." + 
                 "If it is an invoice, weigh the probability of this to be a boilerplate email and provide keywords with which you would check this to be absolutely sure it's regarding an invoice." + 
@@ -56,7 +56,6 @@ class GeminiGenerativeModel(BaseGenerativeModel):
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=ExtractionInfo,
-                thinking_config=types.ThinkingConfig(thinking_budget=5000),
             )
         )
 
@@ -69,7 +68,7 @@ class GeminiGenerativeModel(BaseGenerativeModel):
     def determine_email(self, email_body: str) -> RegardsInvoiceInfo:
 
         response = self.client.models.generate_content(
-            model="gemini-2.5-flash",
+            model=settings.gemini_model,
             contents=[
                 "Determine if this email body text regards an invoice.",
                 email_body
@@ -77,7 +76,6 @@ class GeminiGenerativeModel(BaseGenerativeModel):
             config=types.GenerateContentConfig(
                 response_mime_type='application/json',
                 response_schema=RegardsInvoiceInfo,
-                thinking_config=types.ThinkingConfig(thinking_budget=5000),
             )
         )
 
