@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     pass_evn: str | None = None
     # efaktura.bg username, if it is not the same as GMAIL
     evn_username: str | None = None
+    # gemini-2.5-flash was retired for new users in Dec 2026
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_api_key: str
     port: int = 80
     ngrok_authtoken: str | None = None
