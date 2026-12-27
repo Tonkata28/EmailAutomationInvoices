@@ -56,6 +56,78 @@ def find_pdfs(message: Message) -> list[tuple[str, bytes]]:
     return result
 
 
+# words that mark a "download the invoice" link/button in the email (href or the visible text)
+_LINK_WORDS = ("pdf", "download", "изтегл", "свал", "фактур", "faktur", "invoice", "document", "документ")
+
+
+def _decode_part(part: MessagePart) -> str:
+    data = (part.get("body", {}) or {}).get("data")
+    if not data:
+        return ""
+    raw = base64.urlsafe_b64decode(data)
+    for encoding in ("utf-8", "windows-1251"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def find_invoice_links(message: Message) -> list[tuple[str, str]]:
+    """(url, visible text) of the links in the email that look like an invoice download button."""
+    from bs4 import BeautifulSoup
+
+    links: list[tuple[str, str]] = []
+    for part in _walk_parts(message["payload"]):  # type: ignore[arg-type]
+        mime = (part.get("mimeType") or "").lower()
+        if mime == "text/html":
+            soup = BeautifulSoup(_decode_part(part), "html.parser")
+            for a in soup.find_all("a", href=True):
+                links.append((str(a["href"]).strip(), a.get_text(" ", strip=True)))
+        elif mime == "text/plain":
+            links.extend((url, "") for url in re.findall(r"https?://[^\s<>\"')]+", _decode_part(part)))
+
+    seen: set[str] = set()
+    result = []
+    for url, label in links:
+        if not url.lower().startswith(("http://", "https://")) or url in seen:
+            continue
+        seen.add(url)
+        if any(w in f"{url} {label}".lower() for w in _LINK_WORDS):
+            result.append((url, label))
+    return result
+
+
+def download_pdf_links(message: Message, max_links: int = 10) -> tuple[list[tuple[str, bytes]], list[str]]:
+    """
+    Follows the invoice download links/buttons of the email and keeps the responses that are PDFs.
+    Returns (pdfs, notes) where notes say what each tried link returned (host and result only).
+    """
+    import requests
+    from urllib.parse import unquote, urlparse
+
+    pdfs: list[tuple[str, bytes]] = []
+    notes: list[str] = []
+    for url, label in find_invoice_links(message)[:max_links]:
+        host = urlparse(url).netloc
+        try:
+            response = requests.get(url, timeout=30, allow_redirects=True,
+                                    headers={"User-Agent": "Mozilla/5.0 (invoice-automation)"})
+        except requests.RequestException as e:
+            notes.append(f"{host} '{label}': {type(e).__name__}")
+            continue
+        content_type = response.headers.get("Content-Type", "")
+        if response.ok and response.content.lstrip()[:4] == b"%PDF":
+            disposition = response.headers.get("Content-Disposition", "")
+            match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', disposition)
+            name = unquote(match.group(1)) if match else (urlparse(response.url).path.rsplit("/", 1)[-1] or "invoice.pdf")
+            pdfs.append((name if name.lower().endswith(".pdf") else f"{name}.pdf", response.content))
+            notes.append(f"{host} '{label}': PDF")
+        else:
+            notes.append(f"{host} '{label}': HTTP {response.status_code} {content_type.split(';')[0]}")
+    return pdfs, notes
+
+
 def convert_to_pdf(message: Message) -> bytes | None:
     """First PDF attachment of the email (kept for older callers)."""
     pdfs = find_pdfs(message)

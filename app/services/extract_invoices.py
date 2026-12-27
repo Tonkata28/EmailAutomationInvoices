@@ -90,12 +90,26 @@ class EfakturaClient:
         return response.text
 
     def login(self) -> None:
-        self.session.get(f"{BASE_URL}/index.php", timeout=30)  # initial session cookie
-        response = self.session.post(
-            f"{BASE_URL}/index.php",
-            data={"login_username": self.username, "login_password": self.password},
-            timeout=30,
-        )
+        page = self.session.get(f"{BASE_URL}/index.php", timeout=30)  # initial session cookie
+        page.encoding = ENCODING
+
+        # send the login form as the browser does: its hidden fields and submit button too
+        data: dict[str, str] = {}
+        action = "index.php"
+        soup = BeautifulSoup(page.text, "html.parser")
+        field = soup.find("input", attrs={"name": "login_username"})
+        form = field.find_parent("form") if field else None
+        if form is not None:
+            action = str(form.get("action") or action)
+            for inp in form.find_all("input"):
+                name = inp.get("name")
+                kind = (inp.get("type") or "text").lower()
+                if name and kind in ("hidden", "submit") and name not in data:
+                    data[str(name)] = str(inp.get("value", ""))
+        data.update({"login_username": self.username, "login_password": self.password})
+
+        url = action if action.startswith("http") else f"{BASE_URL}/{action.lstrip('/')}"
+        response = self.session.post(url, data=data, timeout=30)
         response.raise_for_status()
 
     def list_invoices(self) -> list[EfakturaInvoice]:

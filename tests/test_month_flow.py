@@ -80,6 +80,25 @@ def pdf_part(att_id: str, name: str, mime: str = "application/pdf") -> dict:
     return {"mimeType": mime, "filename": name, "body": {"attachmentId": att_id}}
 
 
+def html_part(html: str) -> dict:
+    return {"mimeType": "text/html", "filename": "", "body": {"data": b64(html.encode())}}
+
+
+class FakeResponse:
+    def __init__(self, content: bytes, content_type: str, status: int = 200, name: str = ""):
+        self.content, self.status_code, self.ok = content, status, status < 400
+        self.url = "https://portal.example/doc"
+        self.headers = {"Content-Type": content_type}
+        if name:
+            self.headers["Content-Disposition"] = f'attachment; filename="{name}"'
+
+
+# fake web: the ВиК "Изтегли" button returns a PDF, other links return HTML pages
+web = {
+    "https://portal.example/download?id=7": FakeResponse(PDF + b"vik-link", "application/pdf", name="vik_7.pdf"),
+    "https://portal.example/login": FakeResponse(b"<html>login</html>", "text/html"),
+}
+
 drafts: list[dict] = []
 evn_site: list[tuple[EfakturaInvoice, bytes]] = []
 
@@ -97,6 +116,8 @@ def setup():
         return [(inv, pdf) for inv, pdf in evn_site if inv.number not in known_numbers and inv.sent_date.date() >= since]
     evn.fetch_new_evn_invoices = fake_fetch
     emails.evn_overview = lambda: []  # diagnostics only, would log in to the real site
+    import requests
+    requests.get = lambda url, **kw: web.get(url) or FakeResponse(b"", "text/html", status=404)
     yield
 
 
@@ -116,6 +137,9 @@ def test_full_month():
     add_email("old-vik", "fakturi@vik.bg", "2026-12-10", [text_part("Фактура"), pdf_part("a0vik", "f.pdf")])
     assert run("old-viva").startswith("before START_DATE")
     assert run("old-vik").startswith("before START_DATE")
+    # "check only" looks at old emails too, but stores nothing
+    assert emails.process_message("old-vik", check_only=True).startswith("check only: 1 PDF attached (f.pdf), received 10.12.2026 is before")
+    assert bundle.bundle_status()["collected"]["vik"] == []
     evn_site.append(evn_invoice("1800000100", "2026-12-06"))  # December EVN, sent by hand
 
     # January: ВиК first, PDF nested and labelled octet-stream
@@ -126,6 +150,15 @@ def test_full_month():
     ])
     assert run("vik-jan") == "processed"
     assert not drafts
+    assert "ВиК (1 от 2)" in bundle.bundle_status()["missing"]
+
+    # second ВиК invoice: no attachment, only a download button in the HTML body
+    add_email("vik-jan-2", "fakturi@vik.bg", "2027-01-08", [
+        text_part("Вашата фактура"),
+        html_part('<p>Фактура</p><a href="https://portal.example/login">Вход</a>'
+                  '<a href="https://portal.example/download?id=7">Изтегли фактурата</a>'),
+    ])
+    assert run("vik-jan-2") == "processed"
 
     # efaktura notification: EVN January invoice; Vivacom still missing -> no draft yet
     evn_site.append(evn_invoice("1800000200", "2027-01-06"))
@@ -147,7 +180,7 @@ def test_full_month():
     result = bundle.try_send_bundle()
     assert result["bundled"] is True
     assert len(drafts) == 1
-    assert sorted(f.split("-")[0] for f in drafts[0]["files"]) == ["EVN", "VIK", "VIVACOM"]
+    assert sorted(f.split("-")[0] for f in drafts[0]["files"]) == ["EVN", "VIK", "VIK", "VIVACOM"]
     assert "1800000100" not in str(drafts[0])  # December EVN never included
 
     # repeated runs after the draft: nothing new, no second draft
@@ -157,6 +190,8 @@ def test_full_month():
     assert len(drafts) == 1
 
 
-def test_no_pdf_reports_parts():
-    add_email("vik-link", "fakturi@vik.bg", "2027-02-08", [text_part("Вижте фактурата на https://example")])
-    assert run("vik-link").startswith("no pdf attached (multipart/mixed; text/plain")
+def test_no_pdf_reports_parts_and_links():
+    add_email("vik-link", "fakturi@vik.bg", "2027-02-08", [html_part('<a href="https://portal.example/login">Изтегли фактура</a>')])
+    status = run("vik-link")
+    assert status.startswith("no pdf found (parts: multipart/mixed; text/html")
+    assert "portal.example 'Изтегли фактура': HTTP 200 text/html" in status

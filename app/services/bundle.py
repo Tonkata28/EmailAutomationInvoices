@@ -3,7 +3,8 @@ Monthly bundle for the accountant.
 
 Invoices are only collected (stored in the database) when they arrive. As soon as there is at least
 one not-yet-sent invoice from EVERY provider (Виваком, ВиК, ЕВН), ONE Gmail draft (or email, if
-SEND_EMAILS=true) is created with all of them, and they are marked as bundled.
+SEND_EMAILS=true) is created with all of them, and they are marked as bundled. "Every provider"
+means as many invoices as it sends per month (EXPECTED_INVOICES, e.g. ВиК 8, ЕВН 2).
 
 If a provider is late, nothing happens until it arrives. If it doesn't arrive at all, the
 deadline job (bundle-deadline.yml, on the 25th) calls this with force=True and the draft is made
@@ -11,6 +12,7 @@ with whatever was collected; the body says which provider is missing.
 """
 from datetime import datetime
 
+from app.config import settings
 from app.data.data import Sender, get_unbundled_invoices, mark_bundled
 from app.models.clients import get_client
 from app.services.gmail import send_invoices_email
@@ -58,7 +60,13 @@ def bundle_status() -> dict:
         else:
             collected[key].append(invoice.invoice_id)
 
-    missing = [PROVIDERS[k][0] for k, ids in collected.items() if not ids]
+    # a provider is complete when it has as many invoices as it sends per month (EXPECTED_INVOICES)
+    missing = []
+    for key, ids in collected.items():
+        expected = max(1, settings.expected_invoices.get(key, 1))
+        if len(ids) < expected:
+            name = PROVIDERS[key][0]
+            missing.append(name if expected == 1 else f"{name} ({len(ids)} от {expected})")
     return {"collected": collected, "other": other, "missing": missing}
 
 
