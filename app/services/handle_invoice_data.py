@@ -7,30 +7,59 @@ from app.models.gmail_messages import Message, MessagePart
 import re
 
 
-def convert_to_pdf(message: Message):
-    bytes_part: MessagePart|None = next((p for p in message["payload"]["parts"] if p["mimeType"] == "application/pdf"), None)
-    
-    if bytes_part is None:
-        # go to scraping only if the sender is EVN, otherwise send troubleshoot notification to Telegram or whatever
-        return
+def _walk_parts(part: MessagePart):
+    yield part
+    for child in part.get("parts", []) or []:
+        yield from _walk_parts(child)
 
-    data_bytes: str|None = bytes_part["body"].get("data")
 
-    if data_bytes is None and bytes_part["body"]["attachmentId"] is not None:
-        response = gmail_service.users().messages().attachments().get(
-                        userId='me',
-                        messageId=message["id"],
-                        id=bytes_part["body"]["attachmentId"]
-                    ).execute()
-        data_bytes = response["data"]
+def _is_pdf_part(part: MessagePart) -> bool:
+    filename = (part.get("filename") or "").lower()
+    mime = (part.get("mimeType") or "").lower()
+    return mime == "application/pdf" or filename.endswith(".pdf")
 
-    elif data_bytes is None and bytes_part["body"]["attachmentId"] is None:
-        # Ignore email, since pdf file is basically empty somehow
-        
-        return
 
-    assert data_bytes is not None
-    return base64.urlsafe_b64decode(data_bytes)
+def describe_parts(message: Message) -> str:
+    """Short MIME outline of an email (types and file names only), for diagnostics."""
+    items = []
+    for part in _walk_parts(message["payload"]):  # type: ignore[arg-type]
+        name = part.get("filename") or ""
+        items.append(f"{part.get('mimeType')}{' ' + name if name else ''}")
+    return "; ".join(items)
+
+
+def find_pdfs(message: Message) -> list[tuple[str, bytes]]:
+    """
+    All PDF attachments of an email, also inside nested multiparts and when the sender labels
+    them application/octet-stream but the file name ends with .pdf. Returns (filename, bytes).
+    """
+    result: list[tuple[str, bytes]] = []
+
+    for part in _walk_parts(message["payload"]):  # type: ignore[arg-type]
+        if not _is_pdf_part(part):
+            continue
+
+        body = part.get("body", {}) or {}
+        data = body.get("data")
+        if data is None and body.get("attachmentId"):
+            data = gmail_service.users().messages().attachments().get(
+                userId='me', messageId=message["id"], id=body["attachmentId"]
+            ).execute()["data"]
+        if data is None:
+            continue
+
+        content = base64.urlsafe_b64decode(data)
+        if content.lstrip()[:4] != b"%PDF":
+            continue  # named .pdf but not really a PDF
+        result.append((part.get("filename") or "invoice.pdf", content))
+
+    return result
+
+
+def convert_to_pdf(message: Message) -> bytes | None:
+    """First PDF attachment of the email (kept for older callers)."""
+    pdfs = find_pdfs(message)
+    return pdfs[0][1] if pdfs else None
 
 
 def bytes_to_text(content: bytes) -> str:

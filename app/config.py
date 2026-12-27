@@ -2,7 +2,7 @@ from datetime import date
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import EmailStr, ValidationError
+from pydantic import AliasChoices, EmailStr, Field, ValidationError
 
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -30,8 +30,10 @@ class Settings(BaseSettings):
     firm_name: str
     accountant_email: EmailStr
 
-    # EVN invoices delivered by efaktura.bg before this date count as already sent to the accountant
-    evn_start_date: date = date(2026, 12, 1)
+    # First day the app handles invoices for. Invoice emails received and EVN invoices delivered
+    # before this date are ignored (they were sent to the accountant by hand).
+    # December 2026 was sent by hand, so the app starts with January 2027.
+    start_date: date = Field(default=date(2027, 1, 1), validation_alias=AliasChoices("START_DATE", "EVN_START_DATE"))
 
     # Safety switch: while false, invoice emails to the accountant are only saved as Gmail DRAFTS.
     send_emails: bool = False
