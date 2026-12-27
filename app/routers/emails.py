@@ -12,7 +12,7 @@ from app.errors.error_codes import ErrorSpec
 from app.models.gmail_messages import Message
 from app.models.subscription import SubscriptionRequest
 from app.services.gmail import get_email_text
-from app.services.handle_invoice_data import describe_parts, extract_invoice_data, find_pdfs
+from app.services.handle_invoice_data import describe_parts, download_pdf_links, extract_invoice_data, find_pdfs
 from app.services.bundle import PROVIDER_EMAILS, bundle_status, try_send_bundle
 from app.services.evn import evn_overview, process_evn_invoices
 from app.auth.gmail_service import gmail_service
@@ -96,13 +96,15 @@ def is_invoice_email(email_text: str, sender_email: str, sender_name: str):
     return sender
 
 
-def process_message(msg_id: str, bundle: bool = True) -> str:
+def process_message(msg_id: str, bundle: bool = True, check_only: bool = False) -> str:
     """
     Processes one Gmail message. Returns a short status for logging.
     bundle=False: an efaktura notification only stores the EVN invoices and never makes the draft.
+    check_only=True: only reports what would be stored (also for emails before START_DATE);
+    nothing is written to the database and efaktura.bg is not contacted.
     """
 
-    if invoice_exists_for_email(msg_id):
+    if invoice_exists_for_email(msg_id) and not check_only:
         return "already processed"
 
     message_added: Message = gmail_service.users().messages().get(userId='me', id=msg_id).execute()
@@ -116,10 +118,13 @@ def process_message(msg_id: str, bundle: bool = True) -> str:
 
     # emails received before START_DATE belong to months that were handled by hand
     received = datetime.fromtimestamp(int(message_added.get("internalDate", "0")) / 1000)
-    if received.date() < settings.start_date:
+    before_start = received.date() < settings.start_date
+    if before_start and not check_only:
         return f"before START_DATE (received {received:%d.%m.%Y})"
 
     if sender_email.lower().endswith("@efaktura.bg"):
+        if check_only:
+            return "efaktura notification (EVN is checked separately)"
         # efaktura.bg only notifies that a new invoice is waiting (no PDF in the email):
         # download it right away instead of waiting for the daily check
         result = process_evn_invoices(bundle=bundle)
@@ -138,9 +143,18 @@ def process_message(msg_id: str, bundle: bool = True) -> str:
         return "not an invoice"
 
     pdfs = find_pdfs(message_added)
+    link_notes: list[str] = []
     if not pdfs:
-        # shows the attachment types/names so a new sender format can be supported
-        return f"no pdf attached ({describe_parts(message_added)})"
+        # ВиК (and sometimes others) send a "download" button instead of an attachment
+        pdfs, link_notes = download_pdf_links(message_added)
+    if not pdfs:
+        # shows the attachment types/names and the tried links so a new sender format can be supported
+        return f"no pdf found (parts: {describe_parts(message_added)}; links: {link_notes or 'none'})"
+
+    if check_only:
+        source = "via link" if link_notes else "attached"
+        old = f", received {received:%d.%m.%Y} is before START_DATE" if before_start else ""
+        return f"check only: {len(pdfs)} PDF {source} ({', '.join(name for name, _ in pdfs)}){old}"
 
     known_ids = get_invoice_ids()
     stored = []
@@ -243,11 +257,12 @@ def reprocess_email(msg_id: str, bundle: bool = False, x_cron_secret: str | None
 
 
 @router.post("/recover")
-def recover_recent_emails(count: int = 10, x_cron_secret: str | None = Header(default=None)):
+def recover_recent_emails(count: int = 10, check_only: bool = False, x_cron_secret: str | None = Header(default=None)):
     """
     Recovery after a failure: runs the last `count` emails with the invoice label through the flow
     again (already stored ones are skipped) and checks efaktura.bg for EVN once.
     Never makes the monthly draft. Returns per-email statuses and which providers are collected.
+    check_only=true: stores nothing, also looks at emails before START_DATE (to test the PDF finding).
     """
     if x_cron_secret is None or not secrets.compare_digest(x_cron_secret, settings.cron_secret):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid cron secret")
@@ -269,13 +284,13 @@ def recover_recent_emails(count: int = 10, x_cron_secret: str | None = Header(de
             if sender.lower().endswith("@efaktura.bg"):
                 results[f"{msg_id} ({sender})"] = "efaktura notification, see evn"
                 continue
-            results[f"{msg_id} ({sender})"] = process_message(msg_id, bundle=False)
+            results[f"{msg_id} ({sender})"] = process_message(msg_id, bundle=False, check_only=check_only)
         except Exception as e:
             print(f"Failed processing message {msg_id}: {e}")
             results[msg_id] = f"error: {e}"
 
     try:
-        evn = process_evn_invoices(bundle=False)["new_invoices"]
+        evn = "skipped (check only)" if check_only else process_evn_invoices(bundle=False)["new_invoices"]
     except Exception as e:
         print(f"EVN check failed: {e}")
         evn = f"error: {e}"

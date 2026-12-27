@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # December 2026 was sent by hand, so the app starts with January 2027.
     start_date: date = Field(default=date(2027, 1, 1), validation_alias=AliasChoices("START_DATE", "EVN_START_DATE"))
 
+    # How many invoices each provider sends per month; the monthly draft waits until all are in.
+    # ВиК sends 8 a month, ЕВН 2 (one per electricity meter). Env example: EXPECTED_INVOICES={"vivacom": 1, "vik": 8, "evn": 2}
+    expected_invoices: dict[str, int] = {"vivacom": 1, "vik": 8, "evn": 2}
+
     # Safety switch: while false, invoice emails to the accountant are only saved as Gmail DRAFTS.
     send_emails: bool = False
 

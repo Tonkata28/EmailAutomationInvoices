@@ -10,6 +10,10 @@ on:
         description: "How many of the latest labelled emails to re-check (max 50)"
         default: "10"
         required: true
+      check_only:
+        description: "Only check: store nothing, also look at emails before START_DATE (tests PDF finding)"
+        type: boolean
+        default: false
 
 jobs:
   recover:
@@ -21,6 +25,7 @@ jobs:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           COUNT: ${{ inputs.count }}
+          CHECK_ONLY: ${{ inputs.check_only }}
         run: |
           # Render's free instance sleeps. If it is woken again within ~15 minutes of going to sleep,
           # Render can answer 502 for 10+ minutes (seen on 25.12 and 27.12), so wait up to ~25 minutes.
@@ -30,14 +35,14 @@ jobs:
           done
           curl --fail-with-body --silent --show-error \
             --max-time 300 --retry 3 --retry-delay 30 --retry-all-errors \
-            -X POST "$APP_URL/api/v1/invoices/recover?count=$COUNT" \
+            -X POST "$APP_URL/api/v1/invoices/recover?count=$COUNT&check_only=$CHECK_ONLY" \
             -H "X-Cron-Secret: $CRON_SECRET" -o result.json
           python3 -m json.tool --no-ensure-ascii result.json
           # fail the run (red) if any email or the EVN check failed, so it doesn't look fine
           python3 - <<'PY'
           import json, sys
           r = json.load(open("result.json"))
-          errors = [k for k, v in r["emails"].items() if str(v).startswith("error")]
+          errors = [k for k, v in r["emails"].items() if str(v).startswith(("error", "no pdf found"))]
           if str(r["evn_new_invoices"]).startswith("error"):
               errors.append("EVN check")
           if errors:
