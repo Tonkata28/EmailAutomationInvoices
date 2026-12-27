@@ -3,7 +3,9 @@ from email.utils import parseaddr
 import json
 import base64
 
-from fastapi import APIRouter, status
+import secrets
+
+from fastapi import APIRouter, Header, HTTPException, status
 from googleapiclient.errors import HttpError
 
 from app.errors.error_codes import ErrorSpec
@@ -196,4 +198,20 @@ def categorize_email(
         "message": "Succesfully received notification",
         "results": results,
         "bundle": bundle,
+    }
+
+
+@router.post("/reprocess/{msg_id}")
+def reprocess_email(msg_id: str, bundle: bool = False, x_cron_secret: str | None = Header(default=None)):
+    """
+    Runs one Gmail message through the invoice flow again, e.g. after it failed (the Pub/Sub cursor
+    has already moved past it). Does not make the monthly draft unless bundle=true.
+    """
+    if x_cron_secret is None or not secrets.compare_digest(x_cron_secret, settings.cron_secret):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid cron secret")
+
+    result = process_message(msg_id)
+    return {
+        "result": result,
+        "bundle": try_send_bundle() if bundle and result == "processed" else None,
     }

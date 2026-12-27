@@ -58,39 +58,39 @@ def send_invoices_email(message_body: str, attachments: list[tuple[str, bytes]],
         return None
 
 
+def _find_text_part(part: MessagePart) -> MessagePart | None:
+    """First text/plain part with data, searching nested multiparts."""
+    if part.get("mimeType") == "text/plain" and part.get("body", {}).get("data"):
+        return part
+    for child in part.get("parts", []) or []:
+        found = _find_text_part(child)
+        if found is not None:
+            return found
+    return None
+
+
 def get_email_text(message: Message) -> str | ErrorSpec:
+    """
+    Text of the email body. Some senders put a PDF in the body part itself, so a body that starts
+    with %PDF is read with the PDF reader; any normal text body is just decoded as text
+    (reading a plain-text body as a PDF used to crash with "No /Root object").
+    """
     try:
-        # it's simply impossible even where there is no body for the email to not have this part at least existing
-        base_part = next(p for p in message["payload"]["parts"] if p["partId"] == "0")["parts"]
+        body_part = _find_text_part(message["payload"])  # type: ignore[arg-type]
+        if body_part is None:
+            return ErrorSpec(code=200, message="No email body found!")
 
-        # emails with no body are considered suspicious, but in future upgrades might consider changing this
-        email_body_part: MessagePart = next(
-            p for p in base_part 
-                if (
-                    p["partId"] == "0.0" and
-                    p["mimeType"] == "text/plain" and
-                    any([
-                        h["name"] == "Content-Transfer-Encoding" and h["value"] == "base64" for h in p["headers"]
-                    ])))
-
-        email_text_b64: str|None = email_body_part["body"].get("data")
-
-        if email_text_b64 is None:
-            raise Exception("No found body in email!")
-        
-
-    except StopIteration as e:
-        print(f"Exception raised : {e} (possibly no email body found)")
-        return ErrorSpec(code=200, message="No email body found!")
-
-    except KeyError as e:
+        raw = base64.urlsafe_b64decode(str(body_part["body"]["data"]))
+    except (KeyError, ValueError) as e:
         print(f"Exception raised: {e} (possibly wrong format detected)")
         return ErrorSpec(code=200, message="Invalid e-mail format detected!")
 
-    except Exception:
-        return ErrorSpec(
-            code=200,
-            message="Invalid e-mail format detected!"
-        )
+    if raw.lstrip().startswith(b"%PDF"):
+        return bytes_to_text(raw)
 
-    return bytes_to_text(base64.urlsafe_b64decode(str(email_text_b64)))
+    for encoding in ("utf-8", "windows-1251"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
