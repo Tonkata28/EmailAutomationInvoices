@@ -11,17 +11,18 @@ on:
 jobs:
   deadline:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Call /api/v1/bundle/send?force=true
         env:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          # Render's free instance sleeps; while it wakes up it can answer 502 for a few minutes.
-          # Wait (up to ~8 minutes) until it answers, then make the real call.
-          for i in $(seq 1 16); do
+          # Render's free instance sleeps. If it is woken again within ~15 minutes of going to sleep,
+          # Render can answer 502 for 10+ minutes (seen on 25.12 and 27.12), so wait up to ~25 minutes.
+          for i in $(seq 1 50); do
             if curl --fail --silent --max-time 60 -o /dev/null "$APP_URL/api/info"; then echo "app is up"; break; fi
-            echo "app not up yet (try $i), waiting 30s"; sleep 30
+            echo "app not up yet (try $i of 50), waiting 30s"; sleep 30
           done
           curl --fail-with-body --silent --show-error \
             --max-time 120 --retry 6 --retry-delay 30 --retry-all-errors \
