@@ -103,9 +103,20 @@ class EfakturaClient:
         html = self._get_html("main.php?page=invPrevRecipient")
 
         if 'id="login_username"' in html:
-            raise EfakturaError("Login to efaktura.bg failed (check GMAIL / PASS_EVN)")
+            raise EfakturaError("Login to efaktura.bg failed (check EVN_USERNAME / GMAIL and PASS_EVN)")
 
-        return parse_invoice_list(html)
+        invoices = parse_invoice_list(html)
+        if not invoices:
+            # a real account always has received invoices, so an empty table means the page changed
+            # or we are not on the invoices page; say what we got (no personal data)
+            soup = BeautifulSoup(html, "html.parser")
+            title = soup.title.get_text(strip=True) if soup.title else "?"
+            raise EfakturaError(
+                f"No invoices found on efaktura.bg (page title: {title!r}, "
+                f"checkboxes: {len(soup.select('input[name=chk]'))}, size: {len(html)} chars)"
+            )
+
+        return invoices
 
     def download_pdf(self, invoice: EfakturaInvoice) -> bytes:
         response = self.session.get(invoice.pdf_url, timeout=60)

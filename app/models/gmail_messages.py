@@ -26,7 +26,7 @@ class MessagePart(TypedDict):
     partId: str
     headers: list[Header]
     mimeType: str
-    fileName: str
+    filename: str
     body: MessagePartBody
     parts: list["MessagePart"]
 

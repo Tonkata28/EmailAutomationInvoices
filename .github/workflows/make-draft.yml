@@ -1,10 +1,16 @@
 name: Make invoices draft now
 
 # Press "Run workflow" to make the Gmail draft for the accountant right away from every invoice
-# collected and not sent yet (even if a provider is missing; the email text names it).
+# collected and not sent yet. By default only when Виваком, ВиК and ЕВН are all collected;
+# tick "allow_missing" to make it anyway (the email text names the missing provider).
 # Only a draft is made unless SEND_EMAILS=true on Render. The invoices are then marked as sent.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      allow_missing:
+        description: "Make the draft even if a provider is missing"
+        type: boolean
+        default: false
 
 jobs:
   draft:
@@ -15,6 +21,7 @@ jobs:
         env:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          FORCE: ${{ inputs.allow_missing }}
         run: |
           # Render's free instance sleeps. If it is woken again within ~15 minutes of going to sleep,
           # Render can answer 502 for 10+ minutes (seen on 25.12 and 27.12), so wait up to ~25 minutes.
@@ -26,7 +33,7 @@ jobs:
           curl --fail-with-body --silent --show-error --max-time 120 \
             "$APP_URL/api/v1/bundle/status" -H "X-Cron-Secret: $CRON_SECRET" | python3 -m json.tool --no-ensure-ascii
           curl --fail-with-body --silent --show-error --max-time 300 \
-            -X POST "$APP_URL/api/v1/bundle/send?force=true" \
+            -X POST "$APP_URL/api/v1/bundle/send?force=$FORCE" \
             -H "X-Cron-Secret: $CRON_SECRET" -o result.json
           echo "Result:"
           python3 -m json.tool --no-ensure-ascii result.json

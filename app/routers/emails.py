@@ -12,11 +12,11 @@ from app.errors.error_codes import ErrorSpec
 from app.models.gmail_messages import Message
 from app.models.subscription import SubscriptionRequest
 from app.services.gmail import get_email_text
-from app.services.handle_invoice_data import convert_to_pdf, extract_invoice_data
+from app.services.handle_invoice_data import describe_parts, extract_invoice_data, find_pdfs
 from app.services.bundle import PROVIDER_EMAILS, bundle_status, try_send_bundle
 from app.services.evn import evn_overview, process_evn_invoices
 from app.auth.gmail_service import gmail_service
-from app.data.data import SenderManager, create_invoice_record, invoice_exists_for_email
+from app.data.data import SenderManager, create_invoice_record, get_invoice_ids, invoice_exists_for_email
 from app.services.state import StateManager
 from app.adapters.ai_model import model
 from app.config import settings
@@ -114,46 +114,64 @@ def process_message(msg_id: str, bundle: bool = True) -> str:
     if not sender_email:
         return "invalid sender"
 
+    # emails received before START_DATE belong to months that were handled by hand
+    received = datetime.fromtimestamp(int(message_added.get("internalDate", "0")) / 1000)
+    if received.date() < settings.start_date:
+        return f"before START_DATE (received {received:%d.%m.%Y})"
+
     if sender_email.lower().endswith("@efaktura.bg"):
         # efaktura.bg only notifies that a new invoice is waiting (no PDF in the email):
         # download it right away instead of waiting for the daily check
         result = process_evn_invoices(bundle=bundle)
         return f"efaktura notification, new EVN invoices: {result['new_invoices']}"
 
-    email_text = get_email_text(message_added)
-
-    if isinstance(email_text, ErrorSpec):
-        return email_text.message
-
-    sender = is_invoice_email(email_text, sender_email, sender_name or sender_email)
+    if sender_email.lower() in PROVIDER_EMAILS:
+        # Виваком / ВиК: known by the exact address, no need to read the body or ask the LLM
+        sender = is_invoice_email("", sender_email, sender_name or sender_email)
+    else:
+        email_text = get_email_text(message_added)
+        if isinstance(email_text, ErrorSpec):
+            return email_text.message
+        sender = is_invoice_email(email_text, sender_email, sender_name or sender_email)
 
     if sender is None:
         return "not an invoice"
 
-    file_pdf = convert_to_pdf(message_added)
-    if not file_pdf: # make exception for scraping here or earlier
-        return "no pdf attached" # although this shouldn't happen, since this is the type of filter we have, but it could be an attached image
+    pdfs = find_pdfs(message_added)
+    if not pdfs:
+        # shows the attachment types/names so a new sender format can be supported
+        return f"no pdf attached ({describe_parts(message_added)})"
 
-    try:
-        invoice_id, timestamp, price = extract_invoice_data(file_pdf)
-        print("Information extracted succesfully")
-    except Exception:
-        # the regexes know the Vivacom format; for other layouts (e.g. ВиК) keep the PDF anyway,
-        # it still goes to the accountant, just without number/amount in the email text
-        print(f"Could not read invoice data from the PDF of {msg_id}, storing it without them")
-        invoice_id, timestamp, price = f"email-{msg_id}", datetime.now(), None
+    known_ids = get_invoice_ids()
+    stored = []
+    for n, (filename, file_pdf) in enumerate(pdfs, start=1):
+        try:
+            invoice_id, timestamp, price = extract_invoice_data(file_pdf)
+        except Exception:
+            # the regexes know the Vivacom format; for other layouts (e.g. ВиК) keep the PDF anyway,
+            # it still goes to the accountant, just without number/amount in the email text
+            suffix = f"-{n}" if len(pdfs) > 1 else ""
+            invoice_id, timestamp, price = f"email-{msg_id}{suffix}", received, None
 
-    # the invoice is only collected here; the one monthly draft is made in try_send_bundle()
-    create_invoice_record(
-        id=invoice_id,
-        sender_id=sender.id, # type: ignore -> always set for records loaded from the database
-        email_id=message_added["id"],
-        invoice_file=file_pdf,
-        timestamp=timestamp,
-        price=price
-    )
-    print("Invoice recorded succesfully")
+        if invoice_id in known_ids:
+            continue  # the same invoice came again in another email
 
+        # the invoice is only collected here; the one monthly draft is made in try_send_bundle()
+        create_invoice_record(
+            id=invoice_id,
+            sender_id=sender.id, # type: ignore -> always set for records loaded from the database
+            email_id=message_added["id"],
+            invoice_file=file_pdf,
+            timestamp=timestamp,
+            price=price
+        )
+        known_ids.add(invoice_id)
+        stored.append(invoice_id)
+
+    if not stored:
+        return "duplicate invoice"
+
+    print(f"Invoices recorded: {stored}")
     return "processed"
 
 
