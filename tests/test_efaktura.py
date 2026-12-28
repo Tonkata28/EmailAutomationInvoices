@@ -47,3 +47,19 @@ def test_parses_rows():
 
 def test_login_page_has_no_rows():
     assert parse_invoice_list('<form><input id="login_username"></form>') == []
+
+
+def test_maintenance_page_is_reported():
+    import pytest
+    from app.services.extract_invoices import EfakturaClient, EfakturaError
+
+    class Resp:
+        content = "<html><head><meta charset='utf-8'><title>БОРИКА – Профилактика / Maintenance</title></head></html>".encode()
+        encoding = None
+
+        @property
+        def text(self):
+            return self.content.decode(self.encoding)
+
+    with pytest.raises(EfakturaError, match="профилактика"):
+        EfakturaClient._text(Resp())
