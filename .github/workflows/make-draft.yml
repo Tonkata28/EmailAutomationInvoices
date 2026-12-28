@@ -34,4 +34,5 @@ jobs:
             -X POST "$APP_URL/api/v1/bundle/send?force=$FORCE" \
             -H "X-Cron-Secret: $CRON_SECRET" -o result.json
           # readable result on the run's Summary page; the run turns red when no draft was made
-          python3 .github/scripts/summary.py draft result.json
+          cat result.json; echo
+          python3 tools/run_summary.py draft result.json

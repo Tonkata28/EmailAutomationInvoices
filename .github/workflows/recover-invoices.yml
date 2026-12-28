@@ -39,4 +39,5 @@ jobs:
             -X POST "$APP_URL/api/v1/invoices/recover?count=$COUNT&check_only=$CHECK_ONLY" \
             -H "X-Cron-Secret: $CRON_SECRET" -o result.json
           # readable table on the run's Summary page; the run turns red if an email or the EVN check failed
-          python3 .github/scripts/summary.py recover result.json
+          cat result.json; echo
+          python3 tools/run_summary.py recover result.json
