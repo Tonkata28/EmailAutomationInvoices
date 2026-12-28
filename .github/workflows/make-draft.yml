@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
       - name: Make the draft
         env:
           APP_URL: ${{ secrets.APP_URL }}
@@ -29,13 +30,8 @@ jobs:
             if curl --fail --silent --max-time 60 -o /dev/null "$APP_URL/api/info"; then echo "app is up"; break; fi
             echo "app not up yet (try $i of 50), waiting 30s"; sleep 30
           done
-          echo "Collected before the draft:"
-          curl --fail-with-body --silent --show-error --max-time 120 \
-            "$APP_URL/api/v1/bundle/status" -H "X-Cron-Secret: $CRON_SECRET" | python3 -m json.tool --no-ensure-ascii
           curl --fail-with-body --silent --show-error --max-time 300 \
             -X POST "$APP_URL/api/v1/bundle/send?force=$FORCE" \
             -H "X-Cron-Secret: $CRON_SECRET" -o result.json
-          echo "Result:"
-          python3 -m json.tool --no-ensure-ascii result.json
-          # fail the run (red) when no draft was made
-          python3 -c "import json,sys; r=json.load(open('result.json')); sys.exit(0 if r.get('bundled') else 'NO DRAFT: ' + r.get('reason', '?'))"
+          # readable result on the run's Summary page; the run turns red when no draft was made
+          python3 .github/scripts/summary.py draft result.json

@@ -83,20 +83,29 @@ class EfakturaClient:
         self.session = requests.Session()
         self.session.headers["User-Agent"] = "Mozilla/5.0 (invoice-automation)"
 
+    @staticmethod
+    def _text(response: requests.Response) -> str:
+        # the site is windows-1251, but some pages (e.g. the maintenance page) are UTF-8
+        head = response.content[:2048].lower()
+        response.encoding = "utf-8" if b"utf-8" in head else ENCODING
+        html = response.text
+        if "Maintenance" in html[:3000] or "Профилактика" in html[:3000]:
+            raise EfakturaError("efaktura.bg е в профилактика (maintenance) в момента, опитай по-късно")
+        return html
+
     def _get_html(self, path: str) -> str:
         response = self.session.get(f"{BASE_URL}/{path}", timeout=30)
         response.raise_for_status()
-        response.encoding = ENCODING
-        return response.text
+        return self._text(response)
 
     def login(self) -> None:
         page = self.session.get(f"{BASE_URL}/index.php", timeout=30)  # initial session cookie
-        page.encoding = ENCODING
+        page_html = self._text(page)
 
         # send the login form as the browser does: its hidden fields and submit button too
         data: dict[str, str] = {}
         action = "index.php"
-        soup = BeautifulSoup(page.text, "html.parser")
+        soup = BeautifulSoup(page_html, "html.parser")
         field = soup.find("input", attrs={"name": "login_username"})
         form = field.find_parent("form") if field else None
         if form is not None:
